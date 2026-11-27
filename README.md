@@ -4,6 +4,8 @@ PVPC de un vistazo: fondo blanco, 24 horas en una cuadrícula, hoy y mañana. Si
 
 Precios oficiales de Red Eléctrica, serie PCB para Península, en céntimos/kWh y **sin impuestos**. Los colores comparan el mínimo y el máximo del día, no los periodos punta/llano/valle. Las horas usan Europe/Madrid. Contempla días de 23 y 25 horas; la hora repetida se distingue con A/B.
 
+El punto de la cabecera comparte el color del precio mostrado. Una moneda marca las tres horas más baratas (en empates, primero las anteriores); añade un destello al mínimo si está al menos 2 cts/kWh y un 20 % por debajo de la siguiente hora más barata. «Mañana» se muestra con borde discontinuo y sin activación hasta que haya datos. La pestaña visible consulta los JSON cada cinco minutos y al volver a ella, sin recargar la página; esto detecta publicaciones de Pages, no consulta directamente ESIOS.
+
 ## Desarrollo
 
 ```sh
