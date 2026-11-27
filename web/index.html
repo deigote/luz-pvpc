@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="El PVPC de un vistazo. Precio de la luz por horas, sin anuncios.">
+  <title>Luz · PVPC por horas</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='54'%3E☀%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="./fonts/dm-sans.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>Luz<span aria-hidden="true">.</span></h1><a href="https://www.ree.es/es/operacion/sistema-electrico/pvpc">¿Qué es el PVPC? ↗</a></header>
+    <section class="overview" aria-label="Precio actual">
+      <p id="headline">Precio de la luz por horas</p>
+      <div class="price"><strong id="price">—</strong><span>céntimos<br>por kWh</span></div>
+      <p id="summary">Península · sin impuestos</p>
+    </section>
+    <nav aria-label="Día"><button type="button" data-day="0" aria-pressed="true">Hoy</button><button type="button" data-day="1" aria-pressed="false">Mañana</button><time id="date"></time></nav>
+    <p id="status" role="status" aria-live="polite">Cargando precios…</p>
+    <ol id="hours" class="hours" aria-label="Precios por hora"></ol>
+    <div class="legend"><span><i class="cheap"></i>Más barato</span><span class="scale" aria-hidden="true"></span><span><i class="expensive"></i>Más caro</span></div>
+    <footer><span>PVPC · Península · sin impuestos</span><a href="https://www.esios.ree.es/">Fuente: Red Eléctrica · www.esios.ree.es ↗</a><span id="updated"></span></footer>
+    <noscript>Activa JavaScript para consultar los precios horarios.</noscript>
+  </main>
+</body>
+</html>

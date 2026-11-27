@@ -1,0 +1,83 @@
+"""Download official PVPC (PCB), validate complete days, publish €/kWh JSON."""
+import json
+import math
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo('Europe/Madrid')
+ROOT = Path(__file__).resolve().parents[1] / 'web' / 'datos'
+SOURCE = 'https://api.esios.ree.es/archives/70/download_json?locale=es&date='
+
+
+def normalize(payload, day):
+    begin = datetime.combine(day, datetime.min.time(), ZONE).astimezone(timezone.utc)
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time(), ZONE).astimezone(timezone.utc)
+    rows = payload['PVPC']
+    if len(rows) != int((end - begin).total_seconds() / 3600):
+        raise ValueError(f'{day}: incomplete day ({len(rows)} hours)')
+    hours = []
+    for i, row in enumerate(rows):
+        start = (begin + timedelta(hours=i)).astimezone(ZONE)
+        finish = (begin + timedelta(hours=i + 1)).astimezone(ZONE)
+        if row['Dia'] != day.strftime('%d/%m/%Y'):
+            raise ValueError('Source returned a different date')
+        # ESIOS labels a repeated hour with a suffix on DST transitions.
+        source_hour = int(row['Hora'].split('-')[0].rstrip('ABab'))
+        if source_hour != start.hour:
+            raise ValueError(f'Unexpected hour order: {row["Hora"]}, expected {start.hour}')
+        price = float(row['PCB'].replace(',', '.')) / 1000
+        if not math.isfinite(price):
+            raise ValueError('Non-finite price')
+        hours.append({'start': start.isoformat(), 'end': finish.isoformat(), 'price': round(price, 8)})
+    return {'date': day.isoformat(), 'region': 'Península', 'unit': 'EUR/kWh', 'taxes': False,
+            'source': SOURCE + day.isoformat(), 'hours': hours}
+
+
+def save(day, data):
+    path = ROOT / f'{day}.json'
+    old = json.loads(path.read_text()) if path.exists() else None
+    if old and {k: v for k, v in old.items() if k != 'updated'} == data:
+        return
+    data['updated'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+    temp.replace(path)
+
+
+def main():
+    ROOT.mkdir(parents=True, exist_ok=True)
+    today = datetime.now(ZONE).date()
+    errors = []
+    for day in (today, today + timedelta(days=1)):
+        try:
+            req = Request(SOURCE + day.isoformat(), headers={'User-Agent': 'Luz-PVPC/1.0', 'Accept': 'application/json'})
+            with urlopen(req, timeout=40) as response:
+                data = normalize(json.load(response), day)
+            save(day, data)
+            print(f'{day}: OK ({len(data["hours"])} hours)')
+        except HTTPError as error:
+            if day > today and error.code in (400, 404, 422):
+                print(f'{day}: not yet published')
+            else:
+                errors.append(str(error))
+        except Exception as error:
+            # Some source responses for tomorrow are empty rather than 404.
+            if day > today and isinstance(error, (KeyError, ValueError)):
+                print(f'{day}: not yet available ({error})')
+            else:
+                errors.append(f'{day}: {error}')
+    available = sorted(p for p in ROOT.glob('????-??-??.json') if p.stem <= today.isoformat())
+    if available:
+        (ROOT / 'latest.json').write_text(available[-1].read_text())
+    if errors:
+        print('\n'.join(errors), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
