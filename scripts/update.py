@@ -17,7 +17,8 @@ def normalize(payload, day):
     begin = datetime.combine(day, datetime.min.time(), ZONE).astimezone(timezone.utc)
     end = datetime.combine(day + timedelta(days=1), datetime.min.time(), ZONE).astimezone(timezone.utc)
     rows = payload['PVPC']
-    if len(rows) != int((end - begin).total_seconds() / 3600):
+    expected_count = int((end - begin).total_seconds() / 3600)
+    if len(rows) != expected_count:
         raise ValueError(f'{day}: incomplete day ({len(rows)} hours)')
     hours = []
     for i, row in enumerate(rows):
@@ -25,10 +26,12 @@ def normalize(payload, day):
         finish = (begin + timedelta(hours=i + 1)).astimezone(ZONE)
         if row['Dia'] != day.strftime('%d/%m/%Y'):
             raise ValueError('Source returned a different date')
-        # ESIOS labels a repeated hour with a suffix on DST transitions.
-        source_hour = int(row['Hora'].split('-')[0].rstrip('ABab'))
-        if source_hour != start.hour:
-            raise ValueError(f'Unexpected hour order: {row["Hora"]}, expected {start.hour}')
+        # On the 25-hour autumn day ESIOS numbers slots 00-01 … 24-25.
+        # Spring uses clock labels, skipping 02-03. UTC defines real intervals.
+        expected_hour = i if expected_count == 25 else start.hour
+        source_hour = int(row['Hora'].split('-')[0])
+        if source_hour != expected_hour:
+            raise ValueError(f'Unexpected hour order: {row["Hora"]}, expected {expected_hour}')
         price = float(row['PCB'].replace(',', '.')) / 1000
         if not math.isfinite(price):
             raise ValueError('Non-finite price')
