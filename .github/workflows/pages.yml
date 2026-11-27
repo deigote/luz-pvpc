@@ -15,9 +15,8 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      update_outcome: ${{ steps.update.outcome }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,11 +41,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Publicar
         id: deployment
         uses: actions/deploy-pages@v4
       - name: Avisar si ha fallado la descarga
-        if: steps.update.outcome == 'failure'
+        if: needs.publish.outputs.update_outcome == 'failure'
         run: |
           echo 'La web se ha publicado con los últimos datos disponibles; ha fallado la actualización.'
           exit 1
