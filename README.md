@@ -26,6 +26,37 @@ Los horarios de Actions pueden retrasarse o no ejecutarse. Si falta el JSON de u
 
 El pie muestra **la fecha a la que corresponden los precios**, no la fecha de descarga (que puede ser el día anterior). El momento de descarga queda en el título del texto.
 
+## Respaldo desde el Mac con OrbStack
+
+Un LaunchAgent del usuario (`com.deigote.luz-pvpc-watchdog`) ejecuta cada 15 minutos un contenedor efímero. Comprueba los JSON públicos de hoy y, desde las 22:00 de Madrid, los de mañana; valida fecha, intervalos y precios. Si faltan datos, dispara `pages.yml` mediante la API de GitHub. Evita disparos mientras hay una ejecución en marcha y limita los nuevos intentos a uno cada 30 minutos. En la siguiente comprobación verifica de nuevo los datos publicados.
+
+La credencial se obtiene de la sesión de GitHub CLI en el llavero del Mac y se transmite por stdin: no se almacena en la imagen, archivos, estado ni variables de entorno de Docker. El estado sin secretos se guarda en el volumen `luz-pvpc-watchdog-state`. El contenedor no publica puertos, termina tras la comprobación y se elimina automáticamente.
+
+Instalar o actualizar en un Mac con OrbStack, `docker` y `gh` autenticado:
+
+```sh
+docker --context orbstack build -f docker/watchdog.Dockerfile -t luz-pvpc-watchdog:local .
+python3 scripts/install_watchdog_macos.py
+```
+
+El agente se carga al iniciar la sesión del usuario y utiliza OrbStack cuando está disponible. Si el Mac está apagado o OrbStack no está arrancado, este respaldo no puede ejecutarse; GitHub Actions y el respaldo del navegador siguen funcionando. No modifica la configuración de reposo ni el arranque de OrbStack.
+
+Estado y registro en este Mac:
+
+```sh
+launchctl print gui/$(id -u)/com.deigote.luz-pvpc-watchdog
+tail -20 ~/Library/Logs/LuzPVPC/watchdog.log
+tail -20 ~/Library/Logs/LuzPVPC/watchdog.err.log
+```
+
+Los archivos de instalación están en `~/Library/LaunchAgents/com.deigote.luz-pvpc-watchdog.plist` y `~/Library/Application Support/LuzPVPC/run-watchdog.sh`. Los logs solo registran cambios de estado y errores. Para desactivarlo:
+
+```sh
+launchctl bootout gui/$(id -u)/com.deigote.luz-pvpc-watchdog
+```
+
+Para quitarlo también del inicio de sesión, eliminar después el plist del agente. No es necesario borrar la imagen ni el volumen para detenerlo.
+
 Fuente y explicación oficial: https://www.ree.es/es/operacion/sistema-electrico/pvpc
 
 Datos: https://www.esios.ree.es/
