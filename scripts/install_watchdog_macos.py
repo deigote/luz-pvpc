@@ -29,7 +29,7 @@ def main():
     docker_command = shlex.join([docker, '--context', 'orbstack', 'run', '--rm', '-i',
         '--name', 'luz-pvpc-watchdog', '--read-only', '--cap-drop=ALL',
         '--security-opt=no-new-privileges',
-        '--mount', 'type=volume,source=luz-pvpc-watchdog-state,target=/state', IMAGE])
+        '--mount', 'type=volume,source=luz-pvpc-watchdog-state,target=/state', IMAGE, '--until-current'])
     runner.write_text('#!/bin/bash\nset -euo pipefail\n' + auth_command + ' | ' + docker_command + '\n')
     runner.chmod(0o700)
     destination = agents / f'{LABEL}.plist'
@@ -37,7 +37,9 @@ def main():
         'Label': LABEL,
         'ProgramArguments': ['/bin/bash', str(runner)],
         'RunAtLoad': True,
-        'StartInterval': 900,
+        'StartCalendarInterval': {'Hour': 21, 'Minute': 15},
+        'KeepAlive': {'SuccessfulExit': False},
+        'ThrottleInterval': 600,
         'ProcessType': 'Background',
         'EnvironmentVariables': {'HOME': str(home), 'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'},
         'StandardOutPath': str(logs / 'watchdog.log'),
@@ -48,7 +50,7 @@ def main():
     domain = f'gui/{os.getuid()}'
     subprocess.run(['launchctl', 'bootout', f'{domain}/{LABEL}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(['launchctl', 'bootstrap', domain, str(destination)], check=True)
-    print(f'Instalado: {destination}\nCada 15 minutos. Logs: {logs}')
+    print(f'Instalado: {destination}\nA las 21:15, cada 10 minutos hasta confirmar los datos. Logs: {logs}')
 
 
 if __name__ == '__main__':

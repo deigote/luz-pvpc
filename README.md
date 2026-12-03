@@ -18,7 +18,7 @@ python3 -m http.server 8000 --directory web
 
 Publicar este directorio como repositorio público con rama `main` y seleccionar **Settings → Pages → Source → GitHub Actions**. Ejecutar el workflow «Actualizar PVPC y publicar» si no arranca con el primer push.
 
-Actions consulta ESIOS cada media hora, en los minutos 13 y 43, guarda los JSON modificados en `web/datos/` mediante commits y publica `web/`. Sin secretos ni token de ESIOS. `GITHUB_TOKEN` usa los permisos del workflow. La publicación ocurre en el mismo workflow para que los commits automáticos no necesiten disparar otro.
+Actions consulta ESIOS nueve veces al día, en horario `Europe/Madrid` (incluido el cambio de hora): 03:17, 09:17, 13:17, 17:17 y 20:07, 20:37, 21:07, 21:37, 21:57. Después guarda los JSON modificados en `web/datos/` mediante commits y publica `web/`. Sin secretos ni token de ESIOS. `GITHUB_TOKEN` usa los permisos del workflow. La publicación ocurre en el mismo workflow para que los commits automáticos no necesiten disparar otro.
 
 La descarga reintenta tres veces los fallos transitorios. Conserva los datos anteriores ante errores y marca la ejecución como fallida después de publicar. A partir de las 22:00 de Madrid, la ausencia de precios de mañana también se considera un fallo; antes de esa hora, no publicados aún es un estado normal. Los datos mal formados nunca se confunden con datos aún no publicados.
 
@@ -28,9 +28,9 @@ El pie muestra **la fecha a la que corresponden los precios**, no la fecha de de
 
 ## Respaldo desde el Mac con OrbStack
 
-Un LaunchAgent del usuario (`com.deigote.luz-pvpc-watchdog`) ejecuta cada 15 minutos un contenedor efímero. Comprueba los JSON públicos de hoy y, desde las 22:00 de Madrid, los de mañana; valida fecha, intervalos y precios. Si faltan datos, dispara `pages.yml` mediante la API de GitHub. Evita disparos mientras hay una ejecución en marcha y limita los nuevos intentos a uno cada 30 minutos. En la siguiente comprobación verifica de nuevo los datos publicados.
+Un LaunchAgent del usuario (`com.deigote.luz-pvpc-watchdog`) arranca cada día a las **21:15**, hora local de Madrid. El contenedor comprueba el JSON público del día siguiente y valida fecha, intervalos y precios. Si falta o es inválido, dispara `pages.yml` mediante la API de GitHub y vuelve a comprobar cada **10 minutos**. Evita disparos mientras hay una ejecución en marcha y limita los nuevos intentos a uno cada 10 minutos. En cuanto confirma el fichero correcto, termina y no hace más peticiones hasta la siguiente noche. Mantiene fija la fecha buscada aunque la recuperación cruce medianoche.
 
-La credencial se obtiene de la sesión de GitHub CLI en el llavero del Mac y se transmite por stdin: no se almacena en la imagen, archivos, estado ni variables de entorno de Docker. El estado sin secretos se guarda en el volumen `luz-pvpc-watchdog-state`. El contenedor no publica puertos, termina tras la comprobación y se elimina automáticamente.
+La credencial se obtiene de la sesión de GitHub CLI en el llavero del Mac y se transmite por stdin: no se almacena en la imagen, archivos, estado ni variables de entorno de Docker. El estado sin secretos se guarda en el volumen `luz-pvpc-watchdog-state`, incluida la última fecha confirmada. El contenedor no publica puertos, termina al confirmar los datos y se elimina automáticamente.
 
 Instalar o actualizar en un Mac con OrbStack, `docker` y `gh` autenticado:
 
@@ -39,7 +39,7 @@ docker --context orbstack build -f docker/watchdog.Dockerfile -t luz-pvpc-watchd
 python3 scripts/install_watchdog_macos.py
 ```
 
-El agente se carga al iniciar la sesión del usuario y utiliza OrbStack cuando está disponible. Si el Mac está apagado o OrbStack no está arrancado, este respaldo no puede ejecutarse; GitHub Actions y el respaldo del navegador siguen funcionando. No modifica la configuración de reposo ni el arranque de OrbStack.
+El agente se carga también al iniciar la sesión del usuario para recuperar posibles interrupciones. Antes de las 21:15 comprueba hoy, y desde las 21:15 busca mañana; si la fecha ya está confirmada en su estado local, sale sin hacer peticiones. Si Docker falla al arrancar, launchd reintenta con un intervalo mínimo de diez minutos. Una vez dentro del contenedor, los errores de red se reintentan cada diez minutos hasta conseguir los datos. El calendario usa la zona horaria del Mac (Europe/Madrid en esta instalación). Si el Mac está apagado o OrbStack no está arrancado, GitHub Actions y el respaldo del navegador siguen funcionando. No modifica la configuración de reposo ni el arranque de OrbStack.
 
 Estado y registro en este Mac:
 

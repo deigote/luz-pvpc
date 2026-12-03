@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 from datetime import datetime, timedelta
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -52,9 +53,9 @@ class WatchdogTests(unittest.TestCase):
         client = FakeClient()
         self.run_check(client)
         self.assertEqual(client.dispatches, [{'ref': 'main'}])
-        self.run_check(client, self.now + timedelta(minutes=15))
+        self.run_check(client, self.now + timedelta(minutes=9))
         self.assertEqual(len(client.dispatches), 1)
-        self.run_check(client, self.now + timedelta(minutes=31))
+        self.run_check(client, self.now + timedelta(minutes=10))
         self.assertEqual(len(client.dispatches), 2)
         client.available.add(self.now.date())
         self.assertEqual(self.run_check(client)['missing'], [])
@@ -65,10 +66,10 @@ class WatchdogTests(unittest.TestCase):
         self.run_check(client)
         self.assertEqual(client.dispatches, [])
 
-    def test_tomorrow_required_only_after_22_madrid(self):
+    def test_tomorrow_required_from_2115_madrid(self):
         client = FakeClient([self.now.date()])
-        self.assertEqual(self.run_check(client, self.now.replace(hour=21))['missing'], [])
-        self.assertEqual(self.run_check(client, self.now.replace(hour=22))['missing'], ['2026-12-04'])
+        self.assertEqual(self.run_check(client, self.now.replace(hour=21, minute=14))['missing'], [])
+        self.assertEqual(self.run_check(client, self.now.replace(hour=21, minute=15))['missing'], ['2026-12-04'])
         self.assertEqual(len(client.dispatches), 1)
 
     def test_dry_run_does_not_dispatch(self):
@@ -84,3 +85,44 @@ class WatchdogTests(unittest.TestCase):
             self.assertFalse(watchdog.valid_day(data, day + timedelta(days=1)))
             data['hours'][0]['price'] = float('nan')
             self.assertFalse(watchdog.valid_day(data, day))
+
+    def test_recovery_stops_on_success_and_restart_does_no_network(self):
+        client = FakeClient()
+        now = self.now.replace(hour=21, minute=15)
+        tomorrow = now.date() + timedelta(days=1)
+        def publish_after_first_attempt(seconds):
+            self.assertEqual(seconds, 600)
+            client.available.add(tomorrow)
+        sleeper = Mock(side_effect=publish_after_first_attempt)
+        watchdog.run_until_current('test-secret', now_fn=lambda: now, sleep_fn=sleeper, state_path=self.state, client=client)
+        self.assertEqual(sleeper.call_count, 1)
+        self.assertEqual(json.loads(self.state.read_text())['confirmed_for'], '2026-12-04')
+        forbidden = Mock()
+        watchdog.run_until_current('test-secret', now_fn=lambda: now, sleep_fn=forbidden, state_path=self.state, client=forbidden)
+        forbidden.assert_not_called()
+        forbidden.json.assert_not_called()
+
+    def test_recovery_keeps_target_after_midnight(self):
+        client = FakeClient(active=True)
+        times = iter([self.now.replace(hour=23, minute=55), self.now.replace(hour=23, minute=55), (self.now + timedelta(days=1)).replace(hour=0, minute=5)])
+        next_day = self.now.date() + timedelta(days=1)
+        def publish(seconds):
+            client.available.add(next_day)
+        watchdog.run_until_current('test-secret', now_fn=lambda: next(times), sleep_fn=publish, state_path=self.state, client=client)
+        self.assertEqual(json.loads(self.state.read_text())['confirmed_for'], '2026-12-04')
+
+    def test_target_uses_madrid_in_winter_and_summer(self):
+        for day in [(2026, 12, 3), (2026, 7, 3)]:
+            now = datetime(*day, 21, 15, tzinfo=watchdog.ZONE)
+            utc = now.astimezone(watchdog.timezone.utc)
+            self.assertEqual(watchdog.target_day(utc), now.date() + timedelta(days=1))
+
+    def test_api_failure_retries_then_stops_after_recovery(self):
+        now = self.now.replace(hour=21, minute=15)
+        tomorrow = now.date() + timedelta(days=1)
+        client = Mock()
+        client.json.side_effect = [OSError('Pages offline'), OSError('GitHub offline'), normalize(source(tomorrow), tomorrow)]
+        sleeper = Mock()
+        watchdog.run_until_current('test-secret', now_fn=lambda: now, sleep_fn=sleeper, state_path=self.state, client=client)
+        sleeper.assert_called_once_with(600)
+        self.assertEqual(json.loads(self.state.read_text())['confirmed_for'], '2026-12-04')
