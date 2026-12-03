@@ -12,9 +12,61 @@ function targetDay(offset = selected) {
   return dayKey(midday);
 }
 async function read(url) {
-  const response = await fetch(url, {cache:'no-cache'});
+  const response = await fetch(url, {cache:'no-cache', signal: AbortSignal.timeout(12000)});
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
+}
+const dayRequests = new Map();
+const officialSource = 'https://api.esios.ree.es/archives/70/download_json?locale=es&date=';
+function dayBounds(day) {
+  // Local midnight precedes the DST transition in Madrid (which happens at 03/02h).
+  const midnight = key => {
+    const utc = new Date(`${key}T00:00:00Z`);
+    const [hour, minute] = clock(utc).split(':').map(Number);
+    return +utc - (hour * 60 + minute) * 60000;
+  };
+  const next = new Date(`${day}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const begin = midnight(day), end = midnight(dayKey(next));
+  return {begin, end};
+}
+function officialDay(payload, day) {
+  const {begin, end} = dayBounds(day);
+  const count = (end - begin) / 3600000;
+  const rows = payload.PVPC;
+  if (!Array.isArray(rows) || rows.length !== count) throw new Error('Día incompleto');
+  const sourceDate = day.split('-').reverse().join('/');
+  const hours = rows.map((row, i) => {
+    const start = new Date(begin + i * 3600000), finish = new Date(+start + 3600000);
+    const expectedHour = count === 25 ? i : Number(clock(start).split(':')[0]);
+    const price = typeof row.PCB === 'string' && row.PCB.trim() ? Number(row.PCB.replace(',', '.')) / 1000 : NaN;
+    if (row.Dia !== sourceDate || Number(row.Hora?.split('-')[0]) !== expectedHour || !Number.isFinite(price)) {
+      throw new Error('Datos oficiales inválidos');
+    }
+    return {start: start.toISOString(), end: finish.toISOString(), price};
+  });
+  return {date:day, region:'Península', unit:'EUR/kWh', taxes:false,
+    source:officialSource + day, hours, updated:new Date().toISOString()};
+}
+function readDay(day) {
+  // One shared request when the current view and tomorrow check need the same day.
+  if (dayRequests.has(day)) return dayRequests.get(day);
+  const pending = (async () => {
+    try {
+      const data = await read(`./datos/${day}.json`);
+      const {begin, end} = dayBounds(day);
+      if (data.date !== day || data.unit !== 'EUR/kWh' || !Array.isArray(data.hours) || data.hours.length !== (end - begin) / 3600000 ||
+          !data.hours.every((h,i) => Number.isFinite(h.price) && +new Date(h.start) === begin + i * 3600000 && +new Date(h.end) === begin + (i + 1) * 3600000)) {
+        throw new Error('Datos publicados inválidos');
+      }
+      return data;
+    } catch {
+      // Pages stays the primary source; ESIOS rescues a missed scheduled update.
+      return officialDay(await read(officialSource + day), day);
+    }
+  })().finally(() => dayRequests.delete(day));
+  dayRequests.set(day, pending);
+  return pending;
 }
 function priceColor(price, min, max) {
   const t = max === min ? 0 : (price - min) / (max - min);
@@ -39,7 +91,7 @@ async function checkTomorrow() {
   const id = ++tomorrowRequest;
   const day = targetDay(1);
   try {
-    await read(`./datos/${day}.json`);
+    await readDay(day);
     if (id === tomorrowRequest && day === targetDay(1)) setTomorrowAvailable(true);
   } catch {
     if (id === tomorrowRequest && day === targetDay(1)) setTomorrowAvailable(false);
@@ -63,6 +115,7 @@ function render(data) {
   $('summary').textContent = active ? `Más barata: ${clock(new Date(cheapest.start))} · ${number.format(min * 100)} cts/kWh` : `${clock(new Date(cheapest.start))}–${clock(new Date(cheapest.end))} · ${data.date === targetDay() ? (selected ? 'mañana' : 'hoy') : data.date}`;
   $('date').textContent = new Intl.DateTimeFormat('es-ES', {timeZone:zone, day:'numeric',month:'short'}).format(new Date(`${data.date}T12:00:00Z`));
   const counts = new Map();
+  const occurrences = new Map();
   for (const h of data.hours) { const label = clock(new Date(h.start)); counts.set(label, (counts.get(label) || 0) + 1); }
   $('hours').replaceChildren(...data.hours.map(h => {
     const li = document.createElement('li');
@@ -70,7 +123,11 @@ function render(data) {
     li.style.backgroundColor = priceColor(h.price, min, max);
     const time = document.createElement('time'); time.dateTime = h.start;
     let label = clock(new Date(h.start));
-    if (counts.get(label) > 1) label += h.start.endsWith('+02:00') ? ' A' : ' B';
+    if (counts.get(label) > 1) {
+      const occurrence = (occurrences.get(label) || 0) + 1;
+      occurrences.set(label, occurrence);
+      label += occurrence === 1 ? ' A' : ' B';
+    }
     time.textContent = label;
     const value = document.createElement('strong'); value.textContent = number.format(h.price * 100);
     li.setAttribute('aria-label', `${label}, ${value.textContent} céntimos por kWh${h === active ? ', hora actual' : ''}${h.price === min ? ', precio mínimo' : ''}${h.price === max ? ', precio máximo' : ''}${bargains.has(h) ? ', una de las tres horas más baratas' : ''}${h === exceptional ? ', especialmente barata' : ''}`);
@@ -79,7 +136,9 @@ function render(data) {
     if (bargains.has(h)) li.append(savingIcon(h === exceptional));
     return li;
   }));
-  $('updated').textContent = `Datos: ${new Intl.DateTimeFormat('es-ES', {timeZone:zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(data.updated))}`;
+  const dateLabel = new Intl.DateTimeFormat('es-ES', {timeZone:zone,day:'numeric',month:'short'});
+  $('updated').textContent = `Precios del ${dateLabel.format(new Date(`${data.date}T12:00:00Z`))}`;
+  $('updated').title = `Descargados: ${new Intl.DateTimeFormat('es-ES', {timeZone:zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(data.updated))}`;
 }
 async function load({quiet = false} = {}) {
   const id = ++request;
@@ -93,7 +152,7 @@ async function load({quiet = false} = {}) {
     $('date').textContent = ''; $('updated').textContent = '';
   }
   try {
-    const data = await read(`./datos/${day}.json`);
+    const data = await readDay(day);
     if (id !== request) return;
     if (selected === 1) setTomorrowAvailable(true);
     render(data); $('status').textContent = '';
@@ -129,6 +188,8 @@ function refresh() {
 }
 setInterval(refresh, 5 * 60 * 1000);
 document.addEventListener('visibilitychange', refresh);
+window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+window.addEventListener('online', refresh);
 setTomorrowAvailable(false);
 load();
 checkTomorrow();

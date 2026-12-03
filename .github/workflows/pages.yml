@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '23 * * * *'
+    - cron: '13,43 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +15,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       update_outcome: ${{ steps.update.outcome }}
     steps:
@@ -44,6 +45,7 @@ jobs:
   deploy:
     needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

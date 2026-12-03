@@ -18,9 +18,13 @@ python3 -m http.server 8000 --directory web
 
 Publicar este directorio como repositorio público con rama `main` y seleccionar **Settings → Pages → Source → GitHub Actions**. Ejecutar el workflow «Actualizar PVPC y publicar» si no arranca con el primer push.
 
-Actions consulta ESIOS cada hora, en el minuto 23, guarda los JSON modificados en `web/datos/` mediante commits y publica `web/`. Sin secretos ni token de ESIOS. `GITHUB_TOKEN` usa los permisos del workflow. La publicación ocurre en el mismo workflow para que los commits automáticos no necesiten disparar otro.
+Actions consulta ESIOS cada media hora, en los minutos 13 y 43, guarda los JSON modificados en `web/datos/` mediante commits y publica `web/`. Sin secretos ni token de ESIOS. `GITHUB_TOKEN` usa los permisos del workflow. La publicación ocurre en el mismo workflow para que los commits automáticos no necesiten disparar otro.
 
-Conserva los datos anteriores ante errores y marca la ejecución como fallida después de publicar. La web avisa cuando está mostrando datos de otra fecha. Mañana no se muestra hasta que está disponible. Los horarios de Actions pueden retrasarse; no hay garantía de actualización al minuto.
+La descarga reintenta tres veces los fallos transitorios. Conserva los datos anteriores ante errores y marca la ejecución como fallida después de publicar. A partir de las 22:00 de Madrid, la ausencia de precios de mañana también se considera un fallo; antes de esa hora, no publicados aún es un estado normal. Los datos mal formados nunca se confunden con datos aún no publicados.
+
+Los horarios de Actions pueden retrasarse o no ejecutarse. Si falta el JSON de una fecha en Pages, el navegador consulta directamente el archivo oficial de ESIOS (CORS público, sin claves) y valida fecha, orden, número de horas y precios antes de mostrarlo. Este respaldo permite consultar hoy y mañana incluso sin una nueva publicación de Pages; no escribe al repositorio. Usa un tiempo máximo de espera de 12 segundos por petición y no comparte credenciales. Si también falla la fuente oficial, la web avisa antes de mostrar la última fecha disponible. Vuelve a comprobar al recuperar conexión, volver de la caché del navegador y cada cinco minutos mientras esté visible.
+
+El pie muestra **la fecha a la que corresponden los precios**, no la fecha de descarga (que puede ser el día anterior). El momento de descarga queda en el título del texto.
 
 Fuente y explicación oficial: https://www.ree.es/es/operacion/sistema-electrico/pvpc
 

@@ -2,6 +2,7 @@
 import json
 import math
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -11,6 +12,32 @@ from zoneinfo import ZoneInfo
 ZONE = ZoneInfo('Europe/Madrid')
 ROOT = Path(__file__).resolve().parents[1] / 'web' / 'datos'
 SOURCE = 'https://api.esios.ree.es/archives/70/download_json?locale=es&date='
+
+
+class NotPublished(ValueError):
+    """The official source has not published this date yet."""
+
+
+def download(day):
+    for attempt in range(3):
+        try:
+            req = Request(SOURCE + day.isoformat(), headers={'User-Agent': 'Luz-PVPC/1.0', 'Accept': 'application/json'})
+            with urlopen(req, timeout=30) as response:
+                payload = json.load(response)
+            if not payload.get('PVPC'):
+                raise NotPublished(f'{day}: not published')
+            return normalize(payload, day)
+        except NotPublished:
+            raise
+        except HTTPError as error:
+            if error.code in (404, 422):
+                raise NotPublished(f'{day}: HTTP {error.code}') from error
+            if attempt == 2:
+                raise
+        except Exception:
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
 
 
 def normalize(payload, day):
@@ -51,28 +78,23 @@ def save(day, data):
     temp.replace(path)
 
 
-def main():
+def main(now=None):
     ROOT.mkdir(parents=True, exist_ok=True)
-    today = datetime.now(ZONE).date()
+    now = now or datetime.now(ZONE)
+    today = now.date()
     errors = []
     for day in (today, today + timedelta(days=1)):
         try:
-            req = Request(SOURCE + day.isoformat(), headers={'User-Agent': 'Luz-PVPC/1.0', 'Accept': 'application/json'})
-            with urlopen(req, timeout=40) as response:
-                data = normalize(json.load(response), day)
+            data = download(day)
             save(day, data)
             print(f'{day}: OK ({len(data["hours"])} hours)')
-        except HTTPError as error:
-            if day > today and error.code in (400, 404, 422):
+        except NotPublished as error:
+            if day > today and now.hour < 22:
                 print(f'{day}: not yet published')
             else:
                 errors.append(str(error))
         except Exception as error:
-            # Some source responses for tomorrow are empty rather than 404.
-            if day > today and isinstance(error, (KeyError, ValueError)):
-                print(f'{day}: not yet available ({error})')
-            else:
-                errors.append(f'{day}: {error}')
+            errors.append(f'{day}: {error}')
     available = sorted(p for p in ROOT.glob('????-??-??.json') if p.stem <= today.isoformat())
     if available:
         (ROOT / 'latest.json').write_text(available[-1].read_text())
